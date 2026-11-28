@@ -2,8 +2,11 @@
 use clap::{Parser, ValueEnum};
 use quip_protocol::diversity::diversity_milli;
 use quip_solver_conformance::families::{export_instances, reference_revision};
+use quip_solver_core::ising_generators::descriptor::{admit, params_digest};
 use quip_solver_core::ising_generators::family::BaseTopology;
 use quip_solver_core::ising_generators::ice::TWISTED_DIMER_V1;
+use quip_solver_core::ising_generators::instance::Instance;
+use quip_solver_core::ising_generators::registry::prepare_witness_codec;
 use quip_solver_core::{SampleParams, SamplerResult};
 use quip_solver_cpu::families::native::{instance_energy, prepared, tuned_reads, NativeConfig};
 #[cfg(feature = "motif-descent")]
@@ -87,6 +90,12 @@ struct Args {
     spine_snapshot: Option<PathBuf>,
     #[arg(long, default_value_t = 1001)]
     seed: u64,
+    /// Canonical instance nonce as 64 hexadecimal characters. The seed still controls the solver RNG.
+    #[arg(long)]
+    nonce: Option<blake3::Hash>,
+    /// Convert archived compact witnesses to a scored checkpoint instead of annealing.
+    #[arg(long, requires = "nonce", conflicts_with = "load_reads")]
+    witnesses: Option<PathBuf>,
     #[arg(long, default_value_t = 16)]
     reads: usize,
     #[arg(long, default_value_t = 1024)]
@@ -189,13 +198,40 @@ fn main() -> Result<(), Box<dyn Error>> {
     let params = std::fs::read(&args.params)?;
     let revision =
         reference_revision(TWISTED_DIMER_V1.family_id, 1).ok_or("family revision missing")?;
-    let nonce = *blake3::hash(&args.seed.to_le_bytes()).as_bytes();
+    let nonce = *args
+        .nonce
+        .unwrap_or_else(|| blake3::hash(&args.seed.to_le_bytes()))
+        .as_bytes();
     let instances = export_instances(revision.contract, &params, &topology, &[nonce])?;
     let instance = instances
         .into_iter()
         .next()
         .ok_or("no instance")?
         .map_err(|e| format!("salt generation: {e:?}"))?;
+    if let Some(path) = &args.witnesses {
+        let batch = score_witnesses(path, &params, &instance)?;
+        let energies: Vec<_> = batch
+            .reads
+            .iter()
+            .map(|(energy, _)| energy + instance.offset_milli())
+            .collect();
+        let best = energies.iter().min().ok_or("no witnesses")?;
+        if let Some(output) = args.save_reads {
+            serde_json::to_writer(std::fs::File::create_new(output)?, &batch)?;
+        }
+        println!(
+            "{}",
+            serde_json::json!({
+                "nonce": blake3::Hash::from(nonce).to_hex().to_string(),
+                "instance_digest": blake3::Hash::from(instance.digest()).to_hex().to_string(),
+                "energies_milli": energies,
+                "best_energy_milli": best,
+                "spins": instance.node_ids().len(),
+                "edges": instance.edges().len(),
+            })
+        );
+        return Ok(());
+    }
     let restored = if let Some(path) = &args.load_reads {
         let batch: CandidateBatch = serde_json::from_reader(std::fs::File::open(path)?)?;
         if batch.instance_digest != instance.digest()
@@ -536,4 +572,35 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     println!("{row}");
     Ok(())
+}
+
+fn score_witnesses(
+    path: &std::path::Path,
+    params: &[u8],
+    instance: &Instance,
+) -> Result<CandidateBatch, Box<dyn Error>> {
+    let contract = std::slice::from_ref(&TWISTED_DIMER_V1);
+    let admitted = admit(
+        contract,
+        TWISTED_DIMER_V1.family_id.as_bytes(),
+        TWISTED_DIMER_V1.revision,
+        params,
+        &params_digest(params),
+    )?;
+    let codec = prepare_witness_codec(&admitted, instance).map_err(|err| format!("{err:?}"))?;
+    let packed: Vec<Vec<u8>> = serde_json::from_reader(std::fs::File::open(path)?)?;
+    let reads = packed
+        .iter()
+        .map(|payload| {
+            let spins = codec.decode(payload).map_err(|err| format!("{err:?}"))?;
+            Ok((
+                instance_energy(instance, &spins) - instance.offset_milli(),
+                spins,
+            ))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    Ok(CandidateBatch {
+        instance_digest: instance.digest(),
+        reads,
+    })
 }
