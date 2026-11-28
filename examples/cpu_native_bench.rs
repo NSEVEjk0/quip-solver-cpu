@@ -103,6 +103,9 @@ struct Args {
     spine_snapshot: Option<PathBuf>,
     #[arg(long, default_value_t = 1001)]
     seed: u64,
+    /// Canonical instance nonce as 64 hexadecimal characters.
+    #[arg(long)]
+    nonce: Option<blake3::Hash>,
     #[arg(long, default_value_t = 16)]
     reads: usize,
     #[arg(long, default_value_t = 1024)]
@@ -213,7 +216,10 @@ fn main() -> Result<(), Box<dyn Error>> {
     let params = std::fs::read(&args.params)?;
     let revision =
         reference_revision(TWISTED_DIMER_V1.family_id, 1).ok_or("family revision missing")?;
-    let nonce = *blake3::hash(&args.seed.to_le_bytes()).as_bytes();
+    let nonce = *args
+        .nonce
+        .unwrap_or_else(|| blake3::hash(&args.seed.to_le_bytes()))
+        .as_bytes();
     let instances = export_instances(revision.contract, &params, &topology, &[nonce])?;
     let instance = instances
         .into_iter()
