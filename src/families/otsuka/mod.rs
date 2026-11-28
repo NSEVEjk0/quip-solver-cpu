@@ -184,6 +184,8 @@ pub struct PopulationOptions {
     pub inline_union: bool,
     /// Patch residual deltas and full local fields in one neighbor pass.
     pub fused_updates: bool,
+    /// Periodically observe all cold replicas, including states between biased records.
+    pub observer_period: usize,
 }
 
 impl Default for PopulationOptions {
@@ -196,6 +198,7 @@ impl Default for PopulationOptions {
             copy_resampling: false,
             inline_union: false,
             fused_updates: false,
+            observer_period: 0,
         }
     }
 }
@@ -378,6 +381,9 @@ pub fn anneal_population_observed(
     let mut scratch = Houdayer::new(graph.n);
     let mut last_beta = schedule.betas[0];
     for (sweep, &beta) in schedule.betas.iter().enumerate() {
+        let probe = options.observer_period != 0
+            && beta >= HOUDAYER_BETA
+            && (sweep + 1).is_multiple_of(options.observer_period);
         if sweep > 0 && sweep % every == 0 && replicas > 1 {
             let picks = resample(&energy, beta - last_beta, &mut rng);
             if let Some(snapshot) = &mut snapshot {
@@ -417,7 +423,7 @@ pub fn anneal_population_observed(
             } else {
                 *e += chain.cluster_sweep(beta, &mut rng);
             }
-            if *e < lowest.1 {
+            if *e < lowest.1 || probe {
                 observe(*e, chain.spins());
                 metrics.observer_records += 1;
             }
@@ -427,7 +433,7 @@ pub fn anneal_population_observed(
                 } else {
                     chain.single_sweep(beta, &mut rng)
                 };
-                if *e < lowest.1 {
+                if *e < lowest.1 || probe {
                     observe(*e, chain.spins());
                     metrics.observer_records += 1;
                 }

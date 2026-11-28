@@ -50,6 +50,8 @@ pub struct NativeConfig {
     pub fused_updates: bool,
     /// Preserve original-energy record candidates outside replica ancestry.
     pub archive: bool,
+    /// Probe the original objective periodically during the colder half of the anneal.
+    pub canonical_probe_period: usize,
     /// Use exact motif-domain energy conversion for archive evaluation.
     pub motif_score: bool,
     /// Optional final beta measured in units of the biased weak coupling.
@@ -88,6 +90,7 @@ impl Default for NativeConfig {
             inline_union: false,
             fused_updates: false,
             archive: false,
+            canonical_probe_period: 0,
             motif_score: true,
             weak_beta_end: None,
             polish_beta: 20.0,

@@ -128,6 +128,8 @@ struct Args {
     disable_cache: bool,
     #[arg(long)]
     disable_motif_score: bool,
+    #[arg(long, default_value_t = 0)]
+    canonical_probe_period: usize,
     #[cfg(feature = "tree-polish")]
     #[arg(long)]
     tree_polish: bool,
@@ -264,6 +266,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         inline_union: all || matches!(args.preset, Preset::Union),
         fused_updates: all || matches!(args.preset, Preset::Fusion),
         archive: matches!(args.preset, Preset::Archive),
+        canonical_probe_period: args.canonical_probe_period,
         weak_beta_end: args.weak_theta,
         polish_beta: args.polish_beta,
         polish_sweeps: args.polish_sweeps,
@@ -336,6 +339,7 @@ fn main() -> Result<(), Box<dyn Error>> {
                     copy_resampling: config.copy_resampling,
                     inline_union: config.inline_union,
                     fused_updates: config.fused_updates,
+                    observer_period: 0,
                 },
                 || false,
                 |_, _| {},
@@ -541,6 +545,7 @@ fn main() -> Result<(), Box<dyn Error>> {
         "reads":args.reads,"sweeps":args.sweeps,"beta_min":args.beta_min,"beta_max":effective_beta_max,
         "weak_theta":args.weak_theta,"polish_beta":args.polish_beta,"cache_slots":args.cache_slots,
         "cache_disabled":args.disable_cache,"motif_score_disabled":args.disable_motif_score,
+        "canonical_probe_period":args.canonical_probe_period,
         "seconds":seconds,"best_energy_milli":best,"diversity_milli":diversity,
         "energies_milli":energies,"trajectory_digest":fingerprint.finalize().to_hex().to_string(),"metrics":metrics});
     let build = serde_json::json!({

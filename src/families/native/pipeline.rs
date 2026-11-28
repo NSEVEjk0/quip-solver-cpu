@@ -214,6 +214,7 @@ pub fn tuned_reads(
             copy_resampling: config.copy_resampling,
             inline_union: config.inline_union,
             fused_updates: config.fused_updates,
+            observer_period: config.canonical_probe_period,
         },
         &stopped,
         |biased_energy, spins| {
